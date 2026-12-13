@@ -3494,7 +3494,8 @@ class TreeViewTests(unittest.TestCase):
             [
                 (["src/a.zig"], (True, False, False, False)),
                 (["src/a.zig", "src/b.zig"], (False, False, False, True)),
-                (["src/b.zig"], (True, False, False, True)),
+                # b has names, so only its code is read (#5997's review).
+                (["src/b.zig"], (True, False, False, False)),
             ],
             asked,
         )
@@ -3596,6 +3597,27 @@ class AllowedPickOrderTests(unittest.TestCase):
         missing = tuple((f"src/acp/missing_{n}.zig", "f") for n in range(8))
         with self.assertRaisesRegex(check_boundaries.CheckError, "^src/acp/missing_0.zig is named in a boundary rule"):
             check_boundaries.target_pick_scan(check_boundaries.Tree(repo.path), self.rule(missing))
+
+
+class TreeViewKeepTests(unittest.TestCase):
+    """Tree.load keeps every view it read before when a later load asks for
+    another (#5997's review): names, fn_spans, bindings, calls, functions,
+    and strings, as well as code."""
+
+    def test_each_view_read_before_stays(self) -> None:
+        repo = Repo(self)
+        repo.write({"src/a.zig": 'const a = "s";\nfn f() void {\n    g(a);\n}\nfn g(_: anytype) void {}\n'})
+        tree = check_boundaries.Tree(repo.path)
+        for views in ({"names": True}, {"calls": True}, {"strings": True}, {"code": True}):
+            tree.load(["src/a.zig"], **views)
+        facts = tree.facts["src/a.zig"]
+        self.assertIn("a", [name.name for name in facts.names or ()])
+        self.assertEqual(["f", "g"], [span.name for span in facts.fn_spans or ()])
+        self.assertEqual(["a"], [binding.name for binding in facts.bindings or ()])
+        self.assertEqual(["g"], [call.callee for call in facts.calls or ()])
+        self.assertTrue(facts.functions)
+        self.assertIsNotNone(facts.strings)
+        self.assertIsNotNone(facts.code)
 
 
 if __name__ == "__main__":
